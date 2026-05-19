@@ -1,0 +1,321 @@
+---
+title: "Caso 2: CENSO 2017 - Indicadores de Vivienda por Provincia"
+author: "20221970"
+date: "2026-05-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+# Configuración global: todos los chunks mostrarán su código en el HTML final
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Objetivo
+
+Este documento pre-procesa el reporte del **Censo Nacional 2017** (INEI - Redatam) a nivel provincial y calcula tres indicadores de vivienda:
+
+1. Porcentaje de viviendas con **paredes de ladrillo o bloque de cemento**
+2. Porcentaje de viviendas con **techos de concreto armado**
+3. Porcentaje de viviendas con **pisos de madera, cemento, tierra u otro material**
+
+---
+
+# 1. Limpiar entorno de trabajo
+
+```{r limpiar}
+# Elimina todos los objetos almacenados en la sesión actual de R
+# para evitar conflictos con variables de sesiones anteriores
+rm(list = ls())
+```
+
+---
+
+# 2. Fijar semilla
+
+```{r semilla}
+# Fija la semilla en 123 para garantizar reproducibilidad
+set.seed(123)
+```
+
+---
+
+# 3. Cargar librerías
+
+```{r librerias, message=FALSE, warning=FALSE}
+# tidyverse: dplyr para manipulación de datos y pipes (%>%)
+library(tidyverse)
+
+# readxl: permite leer archivos Excel (.xlsx) directamente en R
+library(readxl)
+```
+
+---
+
+# 4. Leer el archivo Excel
+
+```{r leer_datos}
+# Lee el archivo Excel descargado de Redatam (Censo 2017)
+# sheet = 1 selecciona la primera hoja del libro
+# skip = 5 omite las 5 primeras filas que contienen el encabezado del reporte,
+#         no los nombres de columna reales
+datasucia <- read_excel(
+  "reporteCenso2017.xlsx",
+  sheet = 1,
+  skip  = 5
+)
+```
+
+---
+
+# 5. Explorar estructura de la data
+
+```{r explorar}
+# Muestra los nombres de columnas para verificar que la lectura fue correcta
+names(datasucia)
+```
+
+```{r explorar2}
+# Muestra las primeras 3 filas para confirmar el formato de los datos
+head(datasucia, 3)
+```
+
+---
+
+# 6. Asignar nombres de columna claros
+
+```{r renombrar}
+# El archivo tiene columnas sin nombre claro; las renombramos para facilitar el trabajo.
+# El orden de columnas según el reporte de Redatam es:
+#   Código | Provincia | [Paredes x9] | [Techos x8] | [Pisos x6]
+
+colnames(datasucia) <- c(
+  # Identificadores
+  "codigo", "provincia",
+
+  # Paredes (9 categorías)
+  "p_ladrillo",          # Ladrillo o bloque de cemento
+  "p_piedra_cal",        # Piedra o sillar con cal o cemento
+  "p_adobe",             # Adobe
+  "p_tapia",             # Tapia
+  "p_quincha",           # Quincha (caña con barro)
+  "p_piedra_barro",      # Piedra con barro
+  "p_madera",            # Madera (pona, tornillo, etc.)
+  "p_triplay",           # Triplay / calamina / estera
+  "p_otro",              # Otro material
+
+  # Techos (8 categorías)
+  "t_concreto",          # Concreto armado
+  "t_madera",            # Madera
+  "t_tejas",             # Tejas
+  "t_calamina",          # Planchas de calamina, fibra de cemento o similares
+  "t_cana",              # Caña o estera con torta de barro o cemento
+  "t_triplay",           # Triplay / estera / carrizo
+  "t_paja",              # Paja, hoja de palmera y similares
+  "t_otro",              # Otro material
+
+  # Pisos (6 categorías)
+  "pi_parquet",          # Parquet o madera pulida
+  "pi_laminas",          # Láminas asfálticas, vinílicos o similares
+  "pi_losetas",          # Losetas, terrazos, cerámicos o similares
+  "pi_madera",           # Madera (pona, tornillo, etc.)
+  "pi_cemento",          # Cemento
+  "pi_tierra",           # Tierra
+  "pi_otro"              # Otro material
+)
+
+# Confirma los nuevos nombres de columna
+names(datasucia)
+```
+
+---
+
+# 7. Limpiar filas innecesarias
+
+```{r limpiar_filas}
+# El archivo incluye una fila de TOTAL al final y puede tener filas vacías.
+# Eliminamos filas donde 'provincia' sea NA o contenga la palabra "TOTAL"
+dataclean <- datasucia %>%
+  filter(
+    !is.na(provincia),                         # elimina filas sin nombre de provincia
+    !str_detect(provincia, regex("TOTAL|Fuente|INEI", ignore_case = TRUE))  # elimina totales y notas al pie
+  )
+
+# Verifica cuántas provincias quedaron
+nrow(dataclean)
+```
+
+---
+
+# 8. Limpiar columna de provincia
+
+```{r limpiar_provincia}
+# La columna provincia tiene el formato "Departamento, provincia: NombreProvincia"
+# Extraemos solo el nombre de la provincia (lo que está después de ": ")
+dataclean <- dataclean %>%
+  mutate(
+    provincia = str_extract(provincia, "(?<=: ).*")  # extrae el texto después de ": "
+  )
+
+# Muestra las primeras provincias para verificar
+head(dataclean$provincia, 10)
+```
+
+---
+
+# 9. Convertir columnas numéricas
+
+```{r convertir_numeros}
+# Aseguramos que todas las columnas de conteos sean numéricas
+# (a veces readxl las lee como character si hay celdas mixtas)
+dataclean <- dataclean %>%
+  mutate(across(p_ladrillo:pi_otro, as.numeric))
+```
+
+---
+
+# 10. Calcular totales por categoría
+
+```{r calcular_totales}
+# Calculamos el total de viviendas por provincia sumando todas las categorías
+# de paredes, techos y pisos respectivamente
+dataclean <- dataclean %>%
+  mutate(
+    # Total viviendas según material de paredes (suma las 9 categorías)
+    total_paredes = p_ladrillo + p_piedra_cal + p_adobe + p_tapia +
+                    p_quincha + p_piedra_barro + p_madera + p_triplay + p_otro,
+
+    # Total viviendas según material de techos (suma las 8 categorías)
+    total_techos  = t_concreto + t_madera + t_tejas + t_calamina +
+                    t_cana + t_triplay + t_paja + t_otro,
+
+    # Total viviendas según material de pisos (suma las 6 categorías)
+    total_pisos   = pi_parquet + pi_laminas + pi_losetas +
+                    pi_madera + pi_cemento + pi_tierra + pi_otro
+  )
+```
+
+---
+
+# 11. Calcular los tres indicadores
+
+```{r calcular_indicadores}
+# Calcula los tres porcentajes solicitados por provincia
+indicadores <- dataclean %>%
+  mutate(
+    # Indicador 1: % de viviendas con paredes de ladrillo o bloque de cemento
+    pct_pared_ladrillo = (p_ladrillo / total_paredes) * 100,
+
+    # Indicador 2: % de viviendas con techo de concreto armado
+    pct_techo_concreto = (t_concreto / total_techos) * 100,
+
+    # Indicador 3: % de viviendas con piso de madera, cemento, tierra u otro material
+    # Se suman las 4 categorías indicadas en el enunciado
+    pct_piso_precario  = ((pi_madera + pi_cemento + pi_tierra + pi_otro) / total_pisos) * 100
+  ) %>%
+  # Conserva solo las columnas finales necesarias
+  select(provincia, pct_pared_ladrillo, pct_techo_concreto, pct_piso_precario)
+
+# Muestra las primeras filas del resultado
+head(indicadores, 10)
+```
+
+---
+
+# 12. Verificar valores atípicos o problemas
+
+```{r verificar}
+# Revisa si hay NAs en los indicadores (ocurriría si el total es 0)
+colSums(is.na(indicadores))
+
+# Revisa el resumen estadístico de cada indicador
+summary(indicadores[, 2:4])
+```
+
+---
+
+# 13. Exportar archivo limpio
+
+```{r exportar}
+# Guarda el archivo procesado con los tres indicadores por provincia
+# Este es el archivo que se sube al repositorio de GitHub
+write.csv(
+  indicadores,
+  "censo2017_indicadores_vivienda.csv",
+  row.names = FALSE
+)
+
+# Confirmación
+cat("Archivo exportado con", nrow(indicadores), "provincias y", ncol(indicadores), "variables.\n")
+```
+
+---
+
+# 14. Visualización de los indicadores
+
+## Distribución de paredes de ladrillo por provincia
+
+```{r plot_paredes}
+# Boxplot para ver la distribución del % de viviendas con paredes de ladrillo
+boxplot(
+  indicadores$pct_pared_ladrillo,
+  main  = "% Viviendas con paredes de ladrillo o bloque de cemento",
+  ylab  = "Porcentaje (%)",
+  col   = "steelblue",
+  border = "darkblue"
+)
+```
+
+## Distribución de techos de concreto armado por provincia
+
+```{r plot_techos}
+# Boxplot para ver la distribución del % de viviendas con techos de concreto
+boxplot(
+  indicadores$pct_techo_concreto,
+  main  = "% Viviendas con techo de concreto armado",
+  ylab  = "Porcentaje (%)",
+  col   = "darkorange",
+  border = "brown"
+)
+```
+
+## Distribución de pisos precarios (madera/cemento/tierra/otro)
+
+```{r plot_pisos}
+# Boxplot para ver la distribución del % de viviendas con pisos
+# de madera, cemento, tierra u otro material
+boxplot(
+  indicadores$pct_piso_precario,
+  main  = "% Viviendas con piso de madera, cemento, tierra u otro",
+  ylab  = "Porcentaje (%)",
+  col   = "seagreen",
+  border = "darkgreen"
+)
+```
+
+---
+
+# 15. Top 10 provincias por cada indicador
+
+```{r top10_paredes}
+# Las 10 provincias con mayor % de viviendas con paredes de ladrillo
+indicadores %>%
+  arrange(desc(pct_pared_ladrillo)) %>%
+  head(10) %>%
+  select(provincia, pct_pared_ladrillo)
+```
+
+```{r top10_techos}
+# Las 10 provincias con mayor % de viviendas con techo de concreto
+indicadores %>%
+  arrange(desc(pct_techo_concreto)) %>%
+  head(10) %>%
+  select(provincia, pct_techo_concreto)
+```
+
+```{r top10_pisos}
+# Las 10 provincias con mayor % de viviendas con pisos de madera/cemento/tierra/otro
+indicadores %>%
+  arrange(desc(pct_piso_precario)) %>%
+  head(10) %>%
+  select(provincia, pct_piso_precario)
+```

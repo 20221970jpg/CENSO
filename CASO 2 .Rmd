@@ -1,0 +1,176 @@
+---
+title: "Caso 2: CENSO 2017 - Indicadores de Vivienda por Provincia"
+author: "20221970"
+date: "2026-05-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+# Configuración global: todos los chunks mostrarán su código en el HTML final
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 1. Limpiar 
+
+```{r limpiar}
+rm(list = ls())
+```
+
+# 2.  semilla
+
+```{r semilla}
+set.seed(123)
+```
+
+
+# 3. librerías
+
+```{r librerias, message=FALSE, warning=FALSE}
+library(dplyr)
+
+library(readxl)
+
+library(ggplot2)
+```
+
+
+# 4. Leer 
+
+```{r leer_datos}
+data   = read_excel("reporteCenso2017.xlsx", sheet = 1, skip = 5)
+
+head(data)
+```
+
+
+# 5. Nombres de columna
+
+```{r renombrar}
+
+colnames(data)   =  c(
+  "codigo", "provincia",
+  # Paredes (9 categorías)
+  "p_ladrillo", "p_piedra_cal", "p_adobe", "p_tapia",
+  "p_quincha", "p_piedra_barro", "p_madera", "p_triplay", "p_otro",
+  # Techos (8 categorías)
+  "t_concreto", "t_madera", "t_tejas", "t_calamina",
+  "t_cana", "t_triplay", "t_paja", "t_otro",
+  # Pisos (6 categorías)
+  "pi_parquet", "pi_laminas", "pi_losetas",
+  "pi_madera", "pi_cemento", "pi_tierra", "pi_otro"
+)
+
+names(data)
+```
+
+# 6. Ver resumen de la data
+
+```{r resumen}
+# Resumen estadístico de todas las variables
+summary(data)
+```
+
+
+# 7. Limpiar filas innecesarias
+
+```{r}
+# Eliminamos la fila TOTAL y las notas al pie que trae el reporte de Redatam
+# filter() conserva solo las filas donde provincia NO contiene esas palabras
+data    =  filter(data, !grepl("TOTAL|Fuente|INEI", provincia, ignore.case = TRUE))
+
+# Eliminamos filas con NA en la columna provincia
+data    =  na.omit(data)
+
+# Verificamos cuántas provincias quedaron
+nrow(data)
+```
+
+# 8. Limpiar nombre de provincia
+
+```{r limpiar_provincia}
+
+data$provincia    =  sub(".*: ", "", data$provincia)
+
+head(data$provincia, 10)
+```
+
+# 9. Convertir columnas a numérico
+
+```{r convertir}
+
+data[, 3:25]    =  lapply(data[, 3:25], as.numeric)
+```
+
+# 10. Seleccionar solo columnas necesarias
+
+```{r seleccionar}
+data    =  select(data,
+  provincia,
+  p_ladrillo,                              
+  p_piedra_cal, p_adobe, p_tapia,
+  p_quincha, p_piedra_barro, p_madera,
+  p_triplay, p_otro,
+  t_concreto,                              
+  t_madera, t_tejas, t_calamina,
+  t_cana, t_triplay, t_paja, t_otro,
+  pi_madera, pi_cemento, pi_tierra,       
+  pi_otro,
+  pi_parquet, pi_laminas, pi_losetas
+)
+
+head(data)
+```
+
+
+# 11. Calcular totales por categoría
+
+```{r totales}
+data    =  mutate(data,
+  total_paredes = p_ladrillo + p_piedra_cal + p_adobe + p_tapia +
+                  p_quincha + p_piedra_barro + p_madera + p_triplay + p_otro,
+  total_techos  = t_concreto + t_madera + t_tejas + t_calamina +
+                  t_cana + t_triplay + t_paja + t_otro,
+  total_pisos   = pi_madera + pi_cemento + pi_tierra + pi_otro +
+                  pi_parquet + pi_laminas + pi_losetas
+)
+```
+
+
+# 12. Calcular los tres indicadores
+
+```{r indicadores}
+# Indicador 1: % viviendas con paredes de ladrillo o bloque de cemento
+data    =  mutate(data,
+  pct_pared_ladrillo = (p_ladrillo / total_paredes) * 100
+)
+
+# Indicador 2: % viviendas con techo de concreto armado
+data    = mutate(data,
+  pct_techo_concreto = (t_concreto / total_techos) * 100
+)
+
+# Indicador 3: % viviendas con piso de madera, cemento, tierra u otro material
+# Se suman las 4 categorías indicadas en el enunciado
+data    =  mutate(data,
+  pct_piso_precario = ((pi_madera + pi_cemento + pi_tierra + pi_otro) / total_pisos) * 100
+)
+```
+
+
+# 13. Tabla final 
+
+```{r tabla_final}
+final    =  select(data, provincia, pct_pared_ladrillo, pct_techo_concreto, pct_piso_precario)
+
+head(final, 10)
+
+# Resumen estadístico de los indicadores
+summary(final)
+```
+
+```{r}
+write.csv(final, "censo2017_indicadores_vivienda.csv", row.names = FALSE)
+
+```
+
+
